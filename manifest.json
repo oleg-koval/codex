@@ -1,0 +1,18 @@
+{
+  "before": "3d86e43b075adeba2193ec5c22ac92f55afd82e6",
+  "after": "25fc667c1af388a1bbec26b8d3d19b31a6975b7a",
+  "parts": [
+    {
+      "name": "PDF link preview",
+      "desktop_before": "pdf-before.png",
+      "desktop_after": "pdf-after.png",
+      "mobile_applicable": false
+    },
+    {
+      "name": "Markdown link with a line number",
+      "desktop_before": "markdown-before.png",
+      "desktop_after": "markdown-after.png",
+      "mobile_applicable": false
+    }
+  ]
+}
