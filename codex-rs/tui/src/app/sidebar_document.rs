@@ -368,6 +368,7 @@ impl Document {
             cells,
             line_starts,
             target,
+            ..
         } = &mut self.state
         else {
             return;
