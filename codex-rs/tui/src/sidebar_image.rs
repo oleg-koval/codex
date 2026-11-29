@@ -1,5 +1,7 @@
 //! Decode a workspace image once and reuse the transcript's terminal image lifecycle.
 
+pub(crate) mod pdf;
+
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -22,6 +24,7 @@ use crate::transcript_image::terminal_cell_size;
 pub(crate) enum DocumentContent {
     Text(String),
     Image(Box<SidebarImage>),
+    Pdf(Box<pdf::PdfPage>),
 }
 
 pub(crate) struct SidebarImage {
@@ -78,12 +81,17 @@ impl SidebarImage {
         })
     }
 
+    pub(crate) fn set_label(&mut self, label: String) {
+        self.label = label;
+    }
+
     pub(crate) fn paint(
         &mut self,
         area: Rect,
         buf: &mut Buffer,
         protocol: Option<ImageProtocol>,
         resize_hint: Option<&str>,
+        has_pages: bool,
     ) -> Option<ImagePlacement> {
         Line::from(self.label.as_str()).dim().render(area, buf);
         let available_rows = area.height.saturating_sub(2 + u16::from(area.height > 3));
@@ -94,9 +102,12 @@ impl SidebarImage {
             } else {
                 crate::footer_hint::HintLine::new(
                     [
-                        crate::footer_hint::shortcut("←/→", "tabs"),
-                        crate::footer_hint::shortcut("Esc", "close"),
-                    ],
+                        has_pages.then(|| crate::footer_hint::shortcut("PgUp/PgDn", "page")),
+                        Some(crate::footer_hint::shortcut("←/→", "tabs")),
+                        Some(crate::footer_hint::shortcut("Esc", "close")),
+                    ]
+                    .into_iter()
+                    .flatten(),
                     footer.width,
                 )
                 .line

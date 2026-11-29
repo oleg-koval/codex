@@ -6,6 +6,13 @@ For advanced configuration instructions, see [this documentation](https://develo
 
 For a full configuration reference, see [this documentation](https://developers.openai.com/codex/config-reference).
 
+## Terminal document previews
+
+The workspace sidebar renders Markdown. For a Markdown link with a line number,
+press `r` to switch between the rendered document and the linked source line.
+PDF previews require Poppler (`pdfinfo` and `pdftoppm` on the TUI's PATH) and
+a terminal with image support. Use Page Up and Page Down to change pages.
+
 ## Lifecycle hooks
 
 Admins can set top-level `allow_managed_hooks_only = true` in

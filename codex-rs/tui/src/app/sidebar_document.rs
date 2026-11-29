@@ -1,4 +1,4 @@
-//! Read-only Markdown previews use the focused thread's workspace and app-server.
+//! Read-only document previews use the focused thread's workspace and app-server.
 
 mod open_error;
 
@@ -15,6 +15,7 @@ use crate::motion::MotionMode;
 use crate::pets::ImageProtocol;
 use crate::sidebar_image::DocumentContent;
 use crate::sidebar_image::SidebarImage;
+use crate::sidebar_image::pdf::PdfPage;
 use crate::sidebar_tab_strip::SidebarTab;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::ReaderLink;
@@ -89,6 +90,7 @@ enum State {
     Loading(Instant),
     Failed(color_eyre::Report),
     Image(Box<SidebarImage>),
+    Pdf(Box<PdfPage>),
     Ready {
         view: Box<TranscriptView>,
         cells: [Arc<dyn HistoryCell>; 1],
@@ -146,67 +148,91 @@ impl Document {
     }
 
     pub(super) fn loaded(&mut self, result: Result<DocumentContent>) {
-        self.state = match result {
-            Ok(DocumentContent::Image(image)) => State::Image(image),
+        match result {
             Ok(DocumentContent::Text(source)) => {
-                let title = self.title();
-                let code =
-                    self.location.is_some() || !crate::markdown_render::is_markdown_file(&title);
-                const MAX_SOURCE_BYTES: usize = 1024 * 1024;
-                if code && source.len() > MAX_SOURCE_BYTES {
-                    self.state = State::Failed(eyre!("Source preview limit is 1 MiB"));
-                    return;
-                }
-                // Like the transcript layout, count one LF per logical line, including CRLF input.
-                let mut start = 0;
-                let line_starts = if code {
-                    source
-                        .lines()
-                        .map(|line| {
-                            let offset = start;
-                            start += line.len() + 1;
-                            offset
-                        })
-                        .collect::<Vec<_>>()
-                } else {
-                    Vec::new()
-                };
-                const MAX_SOURCE_LINES: usize = 10_000;
-                if line_starts.len() > MAX_SOURCE_LINES {
-                    self.state =
-                        State::Failed(eyre!("Source preview limit is {MAX_SOURCE_LINES} lines"));
-                    return;
-                }
-                let language = code.then(|| {
-                    title
-                        .rsplit_once('.')
-                        .map_or(title.as_str(), |(_, ext)| ext)
-                        .to_owned()
-                });
-                let target = self
-                    .location
-                    .and_then(|loc| source_target(&source, &line_starts, loc));
-                let cells: [Arc<dyn HistoryCell>; 1] = [Arc::new(FileCell { source, language })];
-                let mut view = Box::<TranscriptView>::default();
-                view.document_links = true;
-                view.show_follow_control = false;
-                view.jump_to_offset(&cells, target.map_or(0, |(_, offset)| offset));
-                State::Ready {
-                    view,
-                    cells,
-                    line_starts,
-                    target,
-                }
+                self.show_text(source, /*markdown_source*/ false)
             }
-            Err(error) => State::Failed(error),
+            Ok(DocumentContent::Image(image)) => self.state = State::Image(image),
+            Ok(DocumentContent::Pdf(page)) => self.state = State::Pdf(page),
+            Err(error) => self.state = State::Failed(error),
+        }
+    }
+
+    fn show_text(&mut self, source: String, markdown_source: bool) {
+        let title = self.title();
+        let code = markdown_source || !crate::markdown_render::is_markdown_file(&title);
+        const MAX_SOURCE_BYTES: usize = 1024 * 1024;
+        if code && source.len() > MAX_SOURCE_BYTES {
+            self.state = State::Failed(eyre!("Source preview limit is 1 MiB"));
+            return;
+        }
+        // Like the transcript layout, count one LF per logical line, including CRLF input.
+        let mut start = 0;
+        let line_starts = if code {
+            source
+                .lines()
+                .map(|line| {
+                    let offset = start;
+                    start += line.len() + 1;
+                    offset
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        const MAX_SOURCE_LINES: usize = 10_000;
+        if line_starts.len() > MAX_SOURCE_LINES {
+            self.state = State::Failed(eyre!("Source preview limit is {MAX_SOURCE_LINES} lines"));
+            return;
+        }
+        let language = code.then(|| {
+            title
+                .rsplit_once('.')
+                .map_or(title.as_str(), |(_, ext)| ext)
+                .to_owned()
+        });
+        let target = self
+            .location
+            .and_then(|loc| source_target(&source, &line_starts, loc));
+        let cells: [Arc<dyn HistoryCell>; 1] = [Arc::new(FileCell { source, language })];
+        let mut view = Box::<TranscriptView>::default();
+        view.document_links = true;
+        view.show_follow_control = false;
+        view.jump_to_offset(&cells, target.map_or(0, |(_, offset)| offset));
+        self.state = State::Ready {
+            view,
+            cells,
+            line_starts,
+            target,
         };
     }
 
+    fn toggle_markdown_source(&mut self) -> bool {
+        if self.location.is_none() || !crate::markdown_render::is_markdown_file(&self.title()) {
+            return false;
+        }
+        let State::Ready {
+            view,
+            cells,
+            line_starts,
+            ..
+        } = &self.state
+        else {
+            return false;
+        };
+        if view.has_active_interaction() {
+            return false;
+        }
+        let Some(source) = cells[0].copy_source() else {
+            return false;
+        };
+        self.link = None;
+        self.show_text(source.to_owned(), line_starts.is_empty());
+        true
+    }
+
     fn go_to(&mut self, location: Option<SourceLocation>) {
-        let was_located = self.location.is_some();
-        let restore_markdown = location.is_none()
-            && was_located
-            && crate::markdown_render::is_markdown_file(&self.title());
+        let markdown = crate::markdown_render::is_markdown_file(&self.title());
         self.location = location;
         self.link = None;
         let State::Ready {
@@ -221,11 +247,9 @@ impl Document {
         let Some(source) = cells[0].copy_source() else {
             return;
         };
-        if restore_markdown || (location.is_some() && line_starts.is_empty()) {
-            // Coordinate links show source. Plain Markdown links restore rendering.
-            let source = source.to_owned();
-            self.loaded(Ok(DocumentContent::Text(source)));
-        } else {
+        if markdown && !line_starts.is_empty() {
+            self.show_text(source.to_owned(), /*markdown_source*/ false);
+        } else if !markdown {
             *target = location.and_then(|location| source_target(source, line_starts, location));
             if let Some((_, offset)) = target {
                 view.cancel_search();
@@ -253,9 +277,23 @@ impl Document {
         let body = area.inner(ratatui::layout::Margin::new(1, 0));
         match &mut self.state {
             State::Image(image) => {
-                frame
-                    .image_placements
-                    .extend(image.paint(body, buf, image_protocol, resize_hint))
+                frame.image_placements.extend(image.paint(
+                    body,
+                    buf,
+                    image_protocol,
+                    resize_hint,
+                    /*has_pages*/ false,
+                ))
+            }
+            State::Pdf(page) => {
+                let has_pages = page.has_multiple_pages();
+                frame.image_placements.extend(page.image.paint(
+                    body,
+                    buf,
+                    image_protocol,
+                    resize_hint,
+                    has_pages,
+                ));
             }
             State::Loading(started) => {
                 let glyph = crate::motion::loading_glyph(*started, motion, frames);
@@ -306,6 +344,20 @@ impl Document {
                             "find",
                         )),
                         Some(crate::footer_hint::shortcut("Tab", "link")),
+                        (self.location.is_some()
+                            && crate::markdown_render::is_markdown_file(
+                                &self.path.basename().unwrap_or_default(),
+                            ))
+                        .then(|| {
+                            crate::footer_hint::shortcut(
+                                "r",
+                                if line_starts.is_empty() {
+                                    "source"
+                                } else {
+                                    "render"
+                                },
+                            )
+                        }),
                         keymap
                             .primary_hint(KeymapContext::Global, "select_transcript")
                             .map(|hint| {
@@ -552,8 +604,20 @@ impl App {
         let tx = self.app_event_tx.clone();
         tokio::spawn(async move {
             let result = async {
-                if (FileLink {
-                    path: path.inferred_native_path_string(),
+                let native = path.inferred_native_path_string();
+                if std::path::Path::new(&native)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+                {
+                    let bytes = reader
+                        .read_preview_file(source, &original_path, &path)
+                        .await?;
+                    PdfPage::open(bytes)
+                        .await
+                        .map(Box::new)
+                        .map(DocumentContent::Pdf)
+                } else if (FileLink {
+                    path: native,
                     location,
                 })
                 .is_image()
@@ -594,7 +658,8 @@ impl App {
     ) -> bool {
         let focused = self.panel_focus() == Some(PaneFocus::Sidebar);
         let area = self.conversation_frame.panel_area();
-        let Some(pane) = self.sidebars.get_mut(&self.sidebar_parent()) else {
+        let parent = self.sidebar_parent();
+        let Some(pane) = self.sidebars.get_mut(&parent) else {
             return false;
         };
         let Some(SidebarContent::Document(id)) = pane.visible_content() else {
@@ -626,6 +691,33 @@ impl App {
                 }
                 let escape = crate::key_hint::plain(KeyCode::Esc).is_press(*key);
                 if key.kind != KeyEventKind::Press && (escape || key.code == KeyCode::Enter) {
+                    return true;
+                }
+                if crate::key_hint::plain(KeyCode::Char('r')).is_press(*key)
+                    && doc.toggle_markdown_source()
+                {
+                    tui.frame_requester().schedule_frame();
+                    return true;
+                }
+                if let State::Pdf(page) = &doc.state
+                    && let Some(parent) = parent
+                    && let (code @ (KeyCode::PageUp | KeyCode::PageDown), KeyModifiers::NONE) =
+                        crate::key_hint::normalize_key_parts(key.code, key.modifiers)
+                {
+                    if let Some(render) = page.adjacent(code == KeyCode::PageDown) {
+                        let tx = self.app_event_tx.clone();
+                        let backend_id = doc.backend;
+                        doc.state = State::Loading(Instant::now());
+                        tokio::spawn(async move {
+                            tx.send(AppEvent::SidebarDocumentLoaded {
+                                backend_id,
+                                parent,
+                                request: id,
+                                result: render.await.map(Box::new).map(DocumentContent::Pdf),
+                            });
+                        });
+                        tui.frame_requester().schedule_frame();
+                    }
                     return true;
                 }
                 if let State::Ready {
