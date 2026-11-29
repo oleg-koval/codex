@@ -16,6 +16,46 @@ use ratatui::style::Modifier;
 use unicode_width::UnicodeWidthStr;
 
 #[test]
+fn markdown_line_link_renders_by_default_and_keeps_the_source_target() -> Result<()> {
+    let location = Some(SourceLocation { line: 3, column: 1 });
+    let mut doc = Document {
+        source: ThreadId::default(),
+        path: PathUri::parse("file:///workspace/guide.md")?,
+        backend: crate::backend_id::BackendId::new(),
+        link: None,
+        location,
+        state: State::Loading(Instant::now()),
+    };
+    doc.loaded(Ok(DocumentContent::Text("# Guide\n\n**Bold**".into())));
+    let (_, cells) = doc.reader().expect("Markdown preview");
+    assert!(cells[0].display_lines(80).iter().any(|line| {
+        line.spans
+            .iter()
+            .any(|span| span.content == "Bold" && span.style.add_modifier.contains(Modifier::BOLD))
+    }));
+
+    assert!(doc.toggle_markdown_source());
+    assert!(matches!(
+        &doc.state,
+        State::Ready {
+            target: Some(_),
+            ..
+        }
+    ));
+    let (_, cells) = doc.reader().expect("Markdown source");
+    assert!(
+        cells[0]
+            .display_lines(80)
+            .iter()
+            .any(|line| line.to_string().contains("**Bold**"))
+    );
+
+    doc.go_to(location);
+    assert!(matches!(&doc.state, State::Ready { line_starts, .. } if line_starts.is_empty()));
+    Ok(())
+}
+
+#[test]
 fn focused_markdown_link_opens_read_only_preview_only_with_workspace() -> Result<()> {
     // The reader and embedded app server load full configurations on this thread.
     std::thread::Builder::new()
