@@ -1,0 +1,12 @@
+{
+  "before": "bbdd7f5119cd28df88a3da052c6ee05f8b802b2b",
+  "after": "cbf732e8e33d9c14b43982d8b88b594671489bbe",
+  "parts": [
+    {
+      "name": "Codex JSON file preview",
+      "desktop_before": "json-before.png",
+      "desktop_after": "json-after.png",
+      "mobile_applicable": false
+    }
+  ]
+}
