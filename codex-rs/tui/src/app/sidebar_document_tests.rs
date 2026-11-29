@@ -48,13 +48,16 @@ fn large_json_uses_folds_and_keeps_source_line_links() -> Result<()> {
         panic!("expected a JSON fold, not an external destination");
     };
     doc.toggle_json_fold(id);
-    let (_, cells) = doc.reader().expect("expanded JSON");
+    let (view, cells) = doc.reader().expect("expanded JSON");
     assert!(
         cells[0]
             .display_lines(80)
             .iter()
             .any(|line| line.to_string().contains("visible lines"))
     );
+    view.render_document(area, &mut buffer, cells, &[], None);
+    assert!(view.begin_select_mode(cells));
+    assert!(!doc.toggle_json_source(/*preserve_interaction*/ true));
     doc.go_to(Some(SourceLocation {
         line: 10_001,
         column: 1,
@@ -66,7 +69,9 @@ fn large_json_uses_folds_and_keeps_source_line_links() -> Result<()> {
             ..
         }
     ));
-    assert!(doc.toggle_json_source());
+    let (view, _) = doc.reader().expect("JSON source");
+    assert!(!view.has_active_interaction());
+    assert!(doc.toggle_json_source(/*preserve_interaction*/ true));
     assert!(matches!(&doc.state, State::Ready { line_starts, .. } if line_starts.is_empty()));
     Ok(())
 }

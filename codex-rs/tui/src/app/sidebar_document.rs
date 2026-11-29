@@ -283,7 +283,7 @@ impl Document {
         self.show_reader([cell], starts, target, Some(json));
     }
 
-    fn toggle_json_source(&mut self) -> bool {
+    fn toggle_json_source(&mut self, preserve_interaction: bool) -> bool {
         let State::Ready {
             view,
             json,
@@ -293,7 +293,7 @@ impl Document {
         else {
             return false;
         };
-        if view.has_active_interaction() {
+        if preserve_interaction && view.has_active_interaction() {
             return false;
         }
         let raw = line_starts.is_empty();
@@ -361,7 +361,7 @@ impl Document {
         } = &self.state
             && line_starts.is_empty() == location.is_some()
         {
-            self.toggle_json_source();
+            self.toggle_json_source(/*preserve_interaction*/ false);
         }
         let State::Ready {
             view,
@@ -842,7 +842,8 @@ impl App {
                     return true;
                 }
                 if crate::key_hint::plain(KeyCode::Char('r')).is_press(*key)
-                    && (doc.toggle_json_source() || doc.toggle_markdown_source())
+                    && (doc.toggle_json_source(/*preserve_interaction*/ true)
+                        || doc.toggle_markdown_source())
                 {
                     tui.frame_requester().schedule_frame();
                     return true;
