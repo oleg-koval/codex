@@ -1171,6 +1171,7 @@ impl App {
                             }
                             ReaderLink::External(url) => self.open_url_in_browser(url),
                             ReaderLink::Document(link) => self.open_url_in_browser(link.path),
+                            ReaderLink::JsonFold(_) => {}
                         }
                     }
                     return Ok(AppRunControl::Continue);

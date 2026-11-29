@@ -665,7 +665,8 @@ impl TranscriptView {
             | ViewAction::ExitSelectMode
             | ViewAction::OpenAgent(_)
             | ViewAction::OpenLink(_)
-            | ViewAction::OpenDocument(_) => {
+            | ViewAction::OpenDocument(_)
+            | ViewAction::ToggleJsonFold(_) => {
                 return None;
             }
         };

@@ -8,6 +8,12 @@ use ratatui::widgets::Widget;
 use super::*;
 
 impl TranscriptView {
+    pub(crate) fn document_top_offset(&self) -> usize {
+        self.visible
+            .first()
+            .map_or(0, |row| row.layout.position_at(row.row, /*column*/ 0))
+    }
+
     pub(crate) fn render_document(
         &mut self,
         area: Rect,
