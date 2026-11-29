@@ -47,6 +47,25 @@ fn large_json_uses_folds_and_keeps_source_line_links() -> Result<()> {
     let Some(ReaderLink::JsonFold(id)) = view.document_link(cells, next) else {
         panic!("expected a JSON fold, not an external destination");
     };
+    view.begin_search();
+    assert!(view.paste_search("entries"));
+    let press = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 0,
+        row: 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    view.handle_mouse(press, cells);
+    assert!(matches!(
+        view.handle_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                ..press
+            },
+            cells
+        ),
+        Some(ViewAction::ToggleJsonFold(fold)) if fold == id
+    ));
     doc.toggle_json_fold(id);
     let (view, cells) = doc.reader().expect("expanded JSON");
     assert!(
@@ -56,6 +75,8 @@ fn large_json_uses_folds_and_keeps_source_line_links() -> Result<()> {
             .any(|line| line.to_string().contains("visible lines"))
     );
     view.render_document(area, &mut buffer, cells, &[], None);
+    assert_eq!(buffer[(0, 1)].symbol(), "▾");
+    assert!(!view.has_active_interaction());
     assert!(view.begin_select_mode(cells));
     assert!(!doc.toggle_json_source(/*preserve_interaction*/ true));
     doc.go_to(Some(SourceLocation {

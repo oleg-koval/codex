@@ -321,6 +321,8 @@ impl Document {
         if json.toggle(id) {
             let display = json.display();
             let offset = view.document_top_offset().min(display.offset_of(id));
+            view.end_select_mode();
+            view.jump_to_latest();
             cells[0] = Arc::new(JsonCell(display));
             view.jump_to_offset(cells, offset);
         }
