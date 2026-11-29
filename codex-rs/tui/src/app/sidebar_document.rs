@@ -248,7 +248,8 @@ impl Document {
             return;
         };
         if markdown && !line_starts.is_empty() {
-            self.show_text(source.to_owned(), /*markdown_source*/ false);
+            let source = source.to_owned();
+            self.show_text(source, /*markdown_source*/ false);
         } else if !markdown {
             *target = location.and_then(|location| source_target(source, line_starts, location));
             if let Some((_, offset)) = target {
