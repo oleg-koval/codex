@@ -80,6 +80,7 @@ enum DestinationKind {
     TrustedFile,
     /// A local document target used only by an enabled workspace transcript.
     Document(Option<SourceLocation>),
+    JsonFold(usize),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -87,6 +88,7 @@ pub(crate) enum ReaderLink {
     Agent(codex_protocol::ThreadId),
     External(String),
     Document(FileLink),
+    JsonFold(usize),
 }
 
 #[cfg(test)]
@@ -96,6 +98,7 @@ impl ReaderLink {
             Self::Agent(id) => format!("codex-agent:{id}"),
             Self::External(url) => url,
             Self::Document(link) => link.path,
+            Self::JsonFold(id) => id.to_string(),
         }
     }
 }
@@ -235,7 +238,19 @@ impl TerminalHyperlink {
         matches!(self.destination_kind, DestinationKind::Document(_))
     }
 
+    pub(crate) fn json_fold(columns: Range<usize>, id: usize) -> Self {
+        Self {
+            columns,
+            destination: String::new(),
+            destination_kind: DestinationKind::JsonFold(id),
+            markdown_source: None,
+        }
+    }
+
     pub(crate) fn reader_destination(&self, documents: bool) -> Option<ReaderLink> {
+        if let DestinationKind::JsonFold(id) = self.destination_kind {
+            return documents.then_some(ReaderLink::JsonFold(id));
+        }
         if documents && let DestinationKind::Document(location) = self.destination_kind {
             Some(ReaderLink::Document(FileLink {
                 path: self.destination.clone(),
@@ -257,7 +272,9 @@ impl TerminalHyperlink {
 
     pub(crate) fn sidebar_destination(&self) -> Option<ReaderLink> {
         match self.destination_kind {
-            DestinationKind::TrustedFile | DestinationKind::Agent(_) => None,
+            DestinationKind::TrustedFile
+            | DestinationKind::Agent(_)
+            | DestinationKind::JsonFold(_) => None,
             DestinationKind::Document(_) | DestinationKind::Web => {
                 self.reader_destination(/*documents*/ true)
             }
@@ -273,7 +290,9 @@ impl TerminalHyperlink {
 
     pub(crate) fn terminal_destination(&self) -> Option<String> {
         match self.destination_kind {
-            DestinationKind::Document(_) | DestinationKind::Agent(_) => None,
+            DestinationKind::Document(_)
+            | DestinationKind::Agent(_)
+            | DestinationKind::JsonFold(_) => None,
             DestinationKind::Web => web_destination(&self.destination),
             DestinationKind::TrustedFile => trusted_file_destination(&self.destination),
         }

@@ -16,6 +16,62 @@ use ratatui::style::Modifier;
 use unicode_width::UnicodeWidthStr;
 
 #[test]
+fn large_json_uses_folds_and_keeps_source_line_links() -> Result<()> {
+    let mut doc = Document {
+        source: ThreadId::default(),
+        path: PathUri::parse("file:///workspace/import.json")?,
+        backend: crate::backend_id::BackendId::new(),
+        link: None,
+        location: None,
+        state: State::Loading(Instant::now()),
+    };
+    let source = format!(r#"{{"entries":[{}null]}}"#, "0,\n".repeat(10_050));
+    doc.loaded(Ok(DocumentContent::Text(source)));
+    let (view, cells) = doc.reader().expect("JSON preview");
+    let area = Rect::new(0, 0, 80, 12);
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    view.render_document(area, &mut buffer, cells, &[], None);
+    assert_eq!(view.reader_link_at(0, 0), Some(ReaderLink::JsonFold(0)));
+    assert!(
+        cells[0]
+            .display_lines(80)
+            .iter()
+            .any(|line| line.to_string().contains("[…]"))
+    );
+    let first = view
+        .cycle_document_link(cells, None, true)
+        .expect("root fold");
+    let next = view
+        .cycle_document_link(cells, Some(first), true)
+        .expect("array fold");
+    let Some(ReaderLink::JsonFold(id)) = view.document_link(cells, next) else {
+        panic!("expected a JSON fold, not an external destination");
+    };
+    doc.toggle_json_fold(id);
+    let (_, cells) = doc.reader().expect("expanded JSON");
+    assert!(
+        cells[0]
+            .display_lines(80)
+            .iter()
+            .any(|line| line.to_string().contains("visible lines"))
+    );
+    doc.go_to(Some(SourceLocation {
+        line: 10_001,
+        column: 1,
+    }));
+    assert!(matches!(
+        &doc.state,
+        State::Ready {
+            target: Some((10_001, _)),
+            ..
+        }
+    ));
+    assert!(doc.toggle_json_source());
+    assert!(matches!(&doc.state, State::Ready { line_starts, .. } if line_starts.is_empty()));
+    Ok(())
+}
+
+#[test]
 fn markdown_line_link_renders_by_default_and_keeps_the_source_target() -> Result<()> {
     let location = Some(SourceLocation { line: 3, column: 1 });
     let mut doc = Document {

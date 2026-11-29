@@ -1,5 +1,6 @@
 //! Read-only document previews use the focused thread's workspace and app-server.
 
+mod json;
 mod open_error;
 
 use super::sidebar::PaneFocus;
@@ -29,6 +30,30 @@ use color_eyre::eyre::eyre;
 use ratatui::layout::Position;
 use ratatui::widgets::Widget;
 use unicode_segmentation::UnicodeSegmentation;
+
+const MAX_SOURCE_LINES: usize = 10_000;
+const MAX_JSON_SOURCE_LINES: usize = 20_000;
+
+#[derive(Debug)]
+struct JsonCell(json::JsonDisplay);
+
+impl HistoryCell for JsonCell {
+    fn raw_lines(&self) -> Vec<Line<'static>> {
+        self.display_lines(/*width*/ 0)
+    }
+
+    fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
+        visible_lines(self.0.lines())
+    }
+
+    fn transcript_hyperlink_lines(&self, _width: u16) -> Vec<HyperlinkLine> {
+        self.0.lines()
+    }
+
+    fn display_hyperlink_lines(&self, _width: u16) -> Vec<HyperlinkLine> {
+        self.0.lines()
+    }
+}
 
 #[derive(Debug)]
 struct FileCell {
@@ -96,6 +121,7 @@ enum State {
         cells: [Arc<dyn HistoryCell>; 1],
         line_starts: Vec<usize>,
         target: Option<(usize, usize)>,
+        json: Option<Box<json::JsonPreview>>,
     },
 }
 
@@ -158,29 +184,48 @@ impl Document {
         }
     }
 
+    fn source_line_starts(source: &str, limit: usize) -> Vec<usize> {
+        // The reader counts CRLF as one logical separator.
+        let mut start = 0;
+        source
+            .lines()
+            .take(limit + 1)
+            .map(|line| {
+                let offset = start;
+                start += line.len() + 1;
+                offset
+            })
+            .collect()
+    }
+
     fn show_text(&mut self, source: String, markdown_source: bool) {
         let title = self.title();
+        let json_file = title
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("json"));
         let code = markdown_source || !crate::markdown_render::is_markdown_file(&title);
         const MAX_SOURCE_BYTES: usize = 1024 * 1024;
         if code && source.len() > MAX_SOURCE_BYTES {
             self.state = State::Failed(eyre!("Source preview limit is 1 MiB"));
             return;
         }
-        // Like the transcript layout, count one LF per logical line, including CRLF input.
-        let mut start = 0;
-        let line_starts = if code {
+        let source = if json_file {
+            match json::JsonPreview::parse(source) {
+                Ok(json) => {
+                    let raw = self.location.is_some() && json.raw_available;
+                    self.show_json(Box::new(json), raw);
+                    return;
+                }
+                Err(source) => source,
+            }
+        } else {
             source
-                .lines()
-                .map(|line| {
-                    let offset = start;
-                    start += line.len() + 1;
-                    offset
-                })
-                .collect::<Vec<_>>()
+        };
+        let line_starts = if code {
+            Self::source_line_starts(&source, MAX_SOURCE_LINES)
         } else {
             Vec::new()
         };
-        const MAX_SOURCE_LINES: usize = 10_000;
         if line_starts.len() > MAX_SOURCE_LINES {
             self.state = State::Failed(eyre!("Source preview limit is {MAX_SOURCE_LINES} lines"));
             return;
@@ -195,6 +240,16 @@ impl Document {
             .location
             .and_then(|loc| source_target(&source, &line_starts, loc));
         let cells: [Arc<dyn HistoryCell>; 1] = [Arc::new(FileCell { source, language })];
+        self.show_reader(cells, line_starts, target, None);
+    }
+
+    fn show_reader(
+        &mut self,
+        cells: [Arc<dyn HistoryCell>; 1],
+        line_starts: Vec<usize>,
+        target: Option<(usize, usize)>,
+        json: Option<Box<json::JsonPreview>>,
+    ) {
         let mut view = Box::<TranscriptView>::default();
         view.document_links = true;
         view.show_follow_control = false;
@@ -204,7 +259,71 @@ impl Document {
             cells,
             line_starts,
             target,
+            json,
         };
+    }
+
+    fn show_json(&mut self, json: Box<json::JsonPreview>, raw: bool) {
+        let (cell, starts, target): (Arc<dyn HistoryCell>, _, _) = if raw {
+            let starts = Self::source_line_starts(&json.source, MAX_JSON_SOURCE_LINES);
+            let target = self
+                .location
+                .and_then(|loc| source_target(&json.source, &starts, loc));
+            (
+                Arc::new(FileCell {
+                    source: json.source.clone(),
+                    language: Some("json".into()),
+                }),
+                starts,
+                target,
+            )
+        } else {
+            (Arc::new(JsonCell(json.display())), Vec::new(), None)
+        };
+        self.show_reader([cell], starts, target, Some(json));
+    }
+
+    fn toggle_json_source(&mut self) -> bool {
+        let State::Ready {
+            view,
+            json,
+            line_starts,
+            ..
+        } = &mut self.state
+        else {
+            return false;
+        };
+        if view.has_active_interaction() {
+            return false;
+        }
+        let raw = line_starts.is_empty();
+        if raw && !json.as_ref().is_some_and(|json| json.raw_available) {
+            return false;
+        }
+        let Some(json) = json.take() else {
+            return false;
+        };
+        self.link = None;
+        self.show_json(json, raw);
+        true
+    }
+
+    fn toggle_json_fold(&mut self, id: usize) {
+        let State::Ready {
+            json: Some(json),
+            view,
+            cells,
+            ..
+        } = &mut self.state
+        else {
+            return;
+        };
+        if json.toggle(id) {
+            let display = json.display();
+            let offset = view.document_top_offset().min(display.offset_of(id));
+            cells[0] = Arc::new(JsonCell(display));
+            view.jump_to_offset(cells, offset);
+        }
     }
 
     fn toggle_markdown_source(&mut self) -> bool {
@@ -235,6 +354,15 @@ impl Document {
         let markdown = crate::markdown_render::is_markdown_file(&self.title());
         self.location = location;
         self.link = None;
+        if let State::Ready {
+            json: Some(_),
+            line_starts,
+            ..
+        } = &self.state
+            && line_starts.is_empty() == location.is_some()
+        {
+            self.toggle_json_source();
+        }
         let State::Ready {
             view,
             cells,
@@ -324,6 +452,7 @@ impl Document {
                 cells,
                 line_starts,
                 target,
+                json,
             } => {
                 view.set_keymap_bindings(keymap);
                 if view.tick_selection(cells) {
@@ -344,7 +473,24 @@ impl Document {
                                 .map_or_else(|| "F3".to_owned(), KeyBinding::display_label),
                             "find",
                         )),
-                        Some(crate::footer_hint::shortcut("Tab", "link")),
+                        Some(crate::footer_hint::shortcut(
+                            "Tab",
+                            if json.is_some() && line_starts.is_empty() {
+                                "fold · ↵ toggle"
+                            } else {
+                                "link"
+                            },
+                        )),
+                        json.as_ref().filter(|json| json.raw_available).map(|_| {
+                            crate::footer_hint::shortcut(
+                                "r",
+                                if line_starts.is_empty() {
+                                    "source"
+                                } else {
+                                    "tree"
+                                },
+                            )
+                        }),
                         (self.location.is_some()
                             && crate::markdown_render::is_markdown_file(
                                 &self.path.basename().unwrap_or_default(),
@@ -695,7 +841,7 @@ impl App {
                     return true;
                 }
                 if crate::key_hint::plain(KeyCode::Char('r')).is_press(*key)
-                    && doc.toggle_markdown_source()
+                    && (doc.toggle_json_source() || doc.toggle_markdown_source())
                 {
                     tui.frame_requester().schedule_frame();
                     return true;
@@ -765,7 +911,11 @@ impl App {
                     } else if crate::key_hint::plain(KeyCode::Enter).is_press(*key)
                         && let Some(index) = doc.link.take()
                     {
-                        view.document_link(cells, index).map(ViewAction::from)
+                        let link = view.document_link(cells, index);
+                        if matches!(link, Some(ReaderLink::JsonFold(_))) {
+                            doc.link = Some(index);
+                        }
+                        link.map(ViewAction::from)
                     } else {
                         doc.link = None;
                         if view.has_active_interaction() {
@@ -838,6 +988,11 @@ impl App {
             _ => return false,
         };
         match action {
+            Some(ViewAction::ToggleJsonFold(fold)) => {
+                if let Some(doc) = pane.documents.get_mut(&id) {
+                    doc.toggle_json_fold(fold);
+                }
+            }
             Some(ViewAction::OpenDocument(link)) => {
                 if let Some(doc) = pane.documents.get(&id)
                     && let Some(parent) = doc.path.parent()

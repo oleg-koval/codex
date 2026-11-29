@@ -31,6 +31,7 @@ pub(crate) enum ViewAction {
     OpenAgent(ThreadId),
     OpenLink(String),
     OpenDocument(FileLink),
+    ToggleJsonFold(usize),
 }
 
 impl From<ReaderLink> for ViewAction {
@@ -39,6 +40,7 @@ impl From<ReaderLink> for ViewAction {
             ReaderLink::Agent(id) => Self::OpenAgent(id),
             ReaderLink::External(url) => Self::OpenLink(url),
             ReaderLink::Document(link) => Self::OpenDocument(link),
+            ReaderLink::JsonFold(id) => Self::ToggleJsonFold(id),
         }
     }
 }
@@ -122,6 +124,7 @@ impl TranscriptView {
             | ViewAction::CopyAndFollow(_)
             | ViewAction::OpenAgent(_)
             | ViewAction::OpenDocument(_)
+            | ViewAction::ToggleJsonFold(_)
             | ViewAction::OpenLink(_) => SelectionCopy::EXPLICIT,
         }
     }
