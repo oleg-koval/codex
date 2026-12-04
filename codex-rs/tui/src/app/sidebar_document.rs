@@ -839,6 +839,21 @@ impl App {
                 if doc.backend != server.backend_id() {
                     return true;
                 }
+                #[cfg(target_os = "macos")]
+                if matches!(&doc.state, State::Image(_) | State::Pdf(_))
+                    && crate::key_hint::plain(KeyCode::Char('o')).is_press(*key)
+                {
+                    let result = if doc.path.to_url().has_host() {
+                        Err("This file is on a remote machine and can’t be revealed in Finder on this Mac.".to_owned())
+                    } else {
+                        reveal_in_finder(&doc.path.inferred_native_path_string())
+                    };
+                    if let Err(error) = result {
+                        self.chat_widget
+                            .add_error_message(format!("Could not reveal file in Finder: {error}"));
+                    }
+                    return true;
+                }
                 let escape = crate::key_hint::plain(KeyCode::Esc).is_press(*key);
                 if key.kind != KeyEventKind::Press && (escape || key.code == KeyCode::Enter) {
                     return true;
@@ -1048,6 +1063,18 @@ impl App {
         }
         tui.frame_requester().schedule_frame();
         true
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_in_finder(path: &str) -> Result<(), String> {
+    let status = crate::sidebar_image::finder_command(path)
+        .status()
+        .map_err(|error| format!("failed to invoke Finder: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("Finder exited with {status}"))
     }
 }
 

@@ -34,6 +34,13 @@ pub(crate) struct SidebarImage {
     fitted: Option<Arc<TranscriptImage>>,
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn finder_command(path: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("open");
+    command.arg("-R").arg(path);
+    command
+}
+
 impl std::fmt::Debug for SidebarImage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SidebarImage")
@@ -103,6 +110,8 @@ impl SidebarImage {
                 crate::footer_hint::HintLine::new(
                     [
                         has_pages.then(|| crate::footer_hint::shortcut("PgUp/PgDn", "page")),
+                        #[cfg(target_os = "macos")]
+                        Some(crate::footer_hint::shortcut("o", "Finder")),
                         Some(crate::footer_hint::shortcut("←/→", "tabs")),
                         Some(crate::footer_hint::shortcut("Esc", "close")),
                     ]

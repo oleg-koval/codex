@@ -15,6 +15,16 @@ use ratatui::layout::Size;
 use ratatui::style::Modifier;
 use unicode_width::UnicodeWidthStr;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_command_passes_image_path_as_one_argument() {
+    let args = crate::sidebar_image::finder_command("/tmp/fitness mockup.png")
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(args, ["-R", "/tmp/fitness mockup.png"]);
+}
+
 #[test]
 fn large_json_uses_folds_and_keeps_source_line_links() -> Result<()> {
     let mut doc = Document {
@@ -647,18 +657,28 @@ async fn document_preview_scenario() -> Result<()> {
     let image_rows = image
         .lines()
         .map(|row| row.rsplit('│').next().unwrap_or(row).trim())
-        .filter(|row| {
-            row.contains("PNG ·")
-                || row.contains("Image preview unavailable")
-                || row.contains("←/→ tabs")
-        })
+        .filter(|row| row.contains("PNG ·") || row.contains("Image preview unavailable"))
         .collect::<Vec<_>>()
         .join("\n");
     insta::assert_snapshot!(image_rows, @"
     PNG · 24 × 16
     Image preview unavailable in this terminal
-    ←/→ tabs · Esc close
     ");
+    let image_footer = image
+        .lines()
+        .find(|row| row.contains("←/→ tabs"))
+        .expect("image footer");
+    if cfg!(target_os = "macos") {
+        assert!(
+            image_footer.contains("o Finder · ←/→ tabs"),
+            "{image_footer}"
+        );
+    } else {
+        assert!(
+            image_footer.contains("←/→ tabs · Esc close"),
+            "{image_footer}"
+        );
+    }
     assert_eq!(app.sidebar().unwrap().documents.len(), 2);
     app.open_document(
         &mut tui,
