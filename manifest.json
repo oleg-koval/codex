@@ -1,0 +1,18 @@
+{
+  "before": "a6da628274d435e1f36381b087d0c3e41e965963",
+  "after": "a0bfab2df92838c23579dd59d47e381ac1ae9fdd",
+  "parts": [
+    {
+      "name": "Opening an HTML report link in Fielddesk",
+      "desktop_before": "html-before.png",
+      "desktop_after": "html-after.png",
+      "mobile_applicable": false
+    },
+    {
+      "name": "Opening a Markdown guide link in Fielddesk",
+      "desktop_before": "markdown-before.png",
+      "desktop_after": "markdown-after.png",
+      "mobile_applicable": false
+    }
+  ]
+}
