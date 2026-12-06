@@ -15,6 +15,27 @@ use ratatui::layout::Size;
 use ratatui::style::Modifier;
 use unicode_width::UnicodeWidthStr;
 
+#[test]
+fn document_link_chooses_external_opener_by_extension() {
+    let line = Some(SourceLocation { line: 3, column: 1 });
+    for name in ["review report.HTML", "review.htm"] {
+        assert_eq!(
+            external_document(name, None),
+            Some(ExternalDocument::Browser)
+        );
+    }
+    for name in ["review report.md", "review.Markdown"] {
+        assert_eq!(
+            external_document(name, None),
+            Some(ExternalDocument::MarkdownPager)
+        );
+        assert_eq!(external_document(name, line), None);
+    }
+    for name in ["review.pdf", "review.md.json", "review.png", "README"] {
+        assert_eq!(external_document(name, None), None);
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn finder_command_passes_image_path_as_one_argument() {

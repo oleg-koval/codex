@@ -8,8 +8,12 @@ For a full configuration reference, see [this documentation](https://developers.
 
 ## Terminal document previews
 
-The workspace sidebar renders Markdown. For a Markdown link with a line number,
-press `r` to switch between the rendered document and the linked source line.
+Local HTML links open in the browser. Local Markdown links open with `glow -p`
+when Glow is on the TUI's PATH. Codex uses Glow's default pager. Press `q` to return
+to Codex.
+The workspace sidebar renders remote Markdown, links with line numbers, and local
+Markdown when Glow is unavailable. For a link with a line number, press `r` to
+switch between the rendered document and the linked source line.
 PDF previews require Poppler (`pdfinfo` and `pdftoppm` on the TUI's PATH) and
 a terminal with image support. Use Page Up and Page Down to change pages.
 

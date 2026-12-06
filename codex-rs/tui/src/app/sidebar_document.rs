@@ -29,6 +29,7 @@ use codex_utils_path_uri::PathUri;
 use color_eyre::eyre::eyre;
 use ratatui::layout::Position;
 use ratatui::widgets::Widget;
+use std::io::IsTerminal;
 use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_SOURCE_LINES: usize = 10_000;
@@ -706,6 +707,13 @@ impl App {
         let Some(parent) = self.sidebar_parent() else {
             return Ok(());
         };
+        if focus && !server.uses_remote_workspace() {
+            match open_local_document(tui, &path, location).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(error) => tracing::warn!(%error, "external document opener failed"),
+            }
+        }
         let backend_id = server.backend_id();
         let existing = self.sidebar().and_then(|pane| {
             pane.documents.iter().find_map(|(&id, doc)| {
@@ -1064,6 +1072,67 @@ impl App {
         tui.frame_requester().schedule_frame();
         true
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ExternalDocument {
+    Browser,
+    MarkdownPager,
+}
+
+fn external_document(path: &str, location: Option<SourceLocation>) -> Option<ExternalDocument> {
+    let (_, extension) = path.rsplit_once('.')?;
+    if extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm") {
+        Some(ExternalDocument::Browser)
+    } else if location.is_none() && crate::markdown_render::is_markdown_file(path) {
+        Some(ExternalDocument::MarkdownPager)
+    } else {
+        None
+    }
+}
+
+async fn open_local_document(
+    tui: &mut tui::Tui,
+    uri: &PathUri,
+    location: Option<SourceLocation>,
+) -> Result<bool> {
+    let Some(opener) = uri
+        .basename()
+        .and_then(|name| external_document(&name, location))
+    else {
+        return Ok(false);
+    };
+    let path = uri.to_abs_path()?;
+    if !path.as_path().is_file() {
+        return Ok(false);
+    }
+    match opener {
+        ExternalDocument::Browser => webbrowser::open(uri.to_url().as_str())?,
+        ExternalDocument::MarkdownPager => {
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                return Ok(false);
+            }
+            let status = tui
+                .with_restored(tui::TerminalHandoff::Restore, || async {
+                    tokio::process::Command::new("glow")
+                        // The CLI can inherit PAGER=cat from the harness.
+                        .env_remove("PAGER")
+                        .args(["-p", "--"])
+                        .arg(path.as_path())
+                        .status()
+                        .await
+                })
+                .await;
+            let status = match status {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                result => result?,
+            };
+            if !status.success() {
+                return Err(eyre!("Glow exited with {status}"));
+            }
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(target_os = "macos")]
